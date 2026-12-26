@@ -30,8 +30,9 @@ def _final(message):
 class DemoClient:
     """Mimics `client.models.generate_content(...)` so it can replace the Gemini client."""
 
-    def __init__(self):
+    def __init__(self,data_mode="demo"):
         self.models = self
+        self.data_mode=data_mode
 
     # -- helpers -----------------------------------------------------------------
     @staticmethod
@@ -69,9 +70,8 @@ class DemoClient:
                           "'Book Physics on Friday'), show your schedule, or cancel a topic.")
         return self._single(prompt, topic, n, obs)
 
-    @staticmethod
-    def _topic(prompt):
-        for row in agent._read_csv("topics.csv"):
+    def _topic(self,prompt):
+        for row in agent._read_csv("topics.csv",self.data_mode):
             if row["topic"].lower() in prompt:
                 return row["topic"]
         return None
@@ -126,17 +126,17 @@ class DemoClient:
             return _fmt(*steps[n - 1])
         outcome = [o for o in obs if o.startswith(("SUCCESS", "DENIED", "ERROR"))]
         booked = [o for o in outcome if o.startswith("SUCCESS")]
+        if not outcome:return _final("No upcoming deadline could be placed in the available weekly slots. Check your recorded dates or choose the explicitly labeled rolling sample data.")
         return _final(f"I booked {len(booked)} of {len(outcome)} proposed sessions before your deadlines.\n"
                       + "\n".join(outcome))
 
-    @staticmethod
-    def _best_day(due, hours, used):
+    def _best_day(self,due, hours, used):
         """Earliest day before the deadline with enough free hours (uses the timetable CSV)."""
         for offset in range(1, 8):
             d = date.today() + timedelta(days=offset)
             if d >= due or d.isoformat() in used:
                 continue
-            busy = agent._busy_hours(agent.normalize_day(d.isoformat()))
+            busy = agent._busy_hours(agent.normalize_day(d.isoformat()),self.data_mode)
             if busy + hours <= agent.MAX_HOURS_PER_DAY:
                 return d.isoformat()
         return None

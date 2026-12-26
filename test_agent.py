@@ -155,3 +155,37 @@ if __name__ == "__main__":
         t()
         print("PASS", t.__name__)
     print(f"\nAll {len(tests)} tests passed.")
+
+
+def test_invalid_write_parameters_are_rejected_in_code():
+    mine=[]
+    for hours in (float('nan'),float('inf'),True,-1,0,9):
+        assert agent.schedule_session('Python',hours,'Monday',schedule=mine).startswith('ERROR')
+    assert agent.schedule_session('Python',1,'nonday',schedule=mine).startswith('ERROR')
+    assert agent.schedule_session('   ',1,'Monday',schedule=mine).startswith('ERROR')
+    assert mine==[]
+    assert agent.schedule_session('Python',1,'Monday',schedule=mine).startswith('SUCCESS')
+    assert agent.cancel_session('   ',schedule=mine).startswith('ERROR') and len(mine)==1
+
+
+def test_approval_replay_and_model_parameter_cannot_override_data():
+    mine=[]
+    c=FakeClient(['Thought: propose\nAction: {"tool":"schedule_session","parameters":{"topic":"Python","duration_hours":1,"day":"Monday","data_mode":"demo","schedule":[]}}'])
+    s=agent.AgentSession(c,schedule=mine,data_mode='repository').start('book').advance()
+    assert mine==[] and s.pending
+    s.resolve(True);s.resolve(True);assert len(mine)==1
+    s._execute('cancel_session',{'topic':'Python'});assert len(mine)==1
+
+
+def test_original_dates_and_explicit_demo_data_are_distinct():
+    from datetime import date
+    original=agent._read_csv('deadlines.csv','repository')
+    assert original[0]['due']=='2026-12-15'
+    rolling=agent._read_csv('deadlines.csv','demo')
+    assert all(date.fromisoformat(r['due'])>=date.today() for r in rolling)
+    assert agent._read_csv('deadlines.csv','repository')==original
+
+
+def test_malformed_parameters_do_not_trigger_write():
+    assert agent.parse_action('Action: {"tool":"schedule_session","parameters":[1]}') is None
+    assert agent.parse_action('Action: {"tool":[],"parameters":{}}') is None

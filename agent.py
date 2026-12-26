@@ -6,7 +6,7 @@ A small AI agent built from scratch in Python.
 Task   : plan study sessions (look up how hard a topic is, then schedule it).
 Loop   : THINK (LLM reasons) -> ACT (we run a tool) -> OBSERVE (result goes back to the LLM).
 LLM    : Google Gemini via the official `google-genai` SDK.
-Tools  : get_topic_info, schedule_session, view_schedule, cancel_session (all written by us).
+Tools  : six custom data / scheduling tools.
 Safety : a human must approve risky actions before they run.
 
 Run locally:   export GEMINI_API_KEY="..."   then   python agent.py
@@ -15,6 +15,8 @@ Run in Colab:  see the notebook (the key comes from Colab Secrets).
 
 import csv
 import json
+import io
+import math
 import os
 import time
 from datetime import date, datetime, timedelta
@@ -67,15 +69,22 @@ def _default_data():
     }
 
 
-def _read_csv(name):
-    """Read a data file as a list of dicts. A missing file is created with sample data."""
-    path = os.path.join(DATA_DIR, name)
-    if not os.path.exists(path):
-        os.makedirs(DATA_DIR, exist_ok=True)
-        with open(path, "w", newline="", encoding="utf-8") as f:
-            f.write(_default_data()[name])
-    with open(path, newline="", encoding="utf-8") as f:
-        return list(csv.DictReader(f))
+def _read_csv(name, data_mode="repository"):
+    """Use checked-in data as recorded; rolling samples only in explicit demo mode.
+
+    Never write regenerated data to the deployment filesystem. The Colab
+    data/ layout remains supported, then repository-root files.
+    """
+    if name not in ("deadlines.csv","timetable.csv","topics.csv"):
+        raise ValueError("Unknown data file")
+    if data_mode == "demo" and name == "deadlines.csv":
+        return list(csv.DictReader(io.StringIO(_default_data()[name])))
+    for path in (os.path.join(HERE,name),os.path.join(DATA_DIR,name)):
+        if os.path.isfile(path):
+            with open(path,newline="",encoding="utf-8-sig") as f:
+                return list(csv.DictReader(f))
+    if data_mode == "demo":return list(csv.DictReader(io.StringIO(_default_data()[name])))
+    return []
 
 
 # --------------------------------------------------------------------------
@@ -102,55 +111,64 @@ def _day_is_weekend(day) -> bool:
     return normalize_day(day) in ("Saturday", "Sunday", "Weekend")
 
 
-def _busy_hours(day) -> float:
-    for row in _read_csv("timetable.csv"):
-        if row["day"].lower() == day.lower():
-            return float(row["busy_hours"])
-    return 0.0
+def _busy_hours(day,data_mode="repository") -> float:
+    for row in _read_csv("timetable.csv",data_mode):
+        if str(row.get("day","")).lower()==day.lower():
+            try:
+                hours=float(row.get("busy_hours",0))
+                return hours if math.isfinite(hours) and 0<=hours<=MAX_HOURS_PER_DAY else MAX_HOURS_PER_DAY
+            except (ValueError,TypeError):return MAX_HOURS_PER_DAY
+    # Missing timetable does not imply the day is free.
+    return MAX_HOURS_PER_DAY
 
 
-def read_deadlines(schedule=None) -> str:
+def read_deadlines(schedule=None,data_mode="repository") -> str:
     """READ tool: list upcoming deadlines from data/deadlines.csv, soonest first."""
-    rows = sorted(_read_csv("deadlines.csv"), key=lambda r: r["due"])
+    rows = sorted(_read_csv("deadlines.csv",data_mode), key=lambda r: r["due"])
     if not rows:
         return "No deadlines found."
     return "\n".join(
         f"- {r['course']}: {r['task']} | due {r['due']} ({normalize_day(r['due'])}) | "
-        f"needs about {r['est_hours']} h | priority {r['priority']}" for r in rows)
+        f"needs about {r['est_hours']} h | priority {r['priority']} | "
+        f"{'overdue' if date.fromisoformat(r['due'])<date.today() else 'upcoming'}" for r in rows)
 
 
-def get_topic_info(topic: str, schedule=None) -> str:
+def get_topic_info(topic: str, schedule=None,data_mode="repository") -> str:
     """READ tool: difficulty and recommended study time for a topic (data/topics.csv)."""
     key = str(topic).lower()
-    for r in _read_csv("topics.csv"):
+    for r in _read_csv("topics.csv",data_mode):
         if r["topic"].lower() in key:
             return (f"{r['topic']}: {r['difficulty']} difficulty. {r['tip']} "
                     f"Estimated study time: {r['hours']} hours.")
     return f"{topic}: Unknown difficulty. Defaulting to standard study duration of 2 hours."
 
 
-def check_free_time(day: str, schedule=None) -> str:
+def check_free_time(day: str, schedule=None,data_mode="repository") -> str:
     """READ tool: how many study hours are free on a day (timetable minus bookings)."""
     schedule = SCHEDULE if schedule is None else schedule
     day = normalize_day(day)
-    busy = _busy_hours(day)
+    if day.lower() not in WEEKDAYS:return "ERROR: please choose a valid weekday or ISO date."
+    busy = _busy_hours(day,data_mode)
     booked = sum(s["hours"] for s in schedule if s["day"] == day)
     free = max(0.0, MAX_HOURS_PER_DAY - busy - booked)
     return (f"{day}: {busy:g} h classes, {booked:g} h study already booked, "
             f"{free:g} h free (daily limit {MAX_HOURS_PER_DAY} h).")
 
 
-def schedule_session(topic: str, duration_hours: float, day: str = "today", schedule=None) -> str:
+def schedule_session(topic: str, duration_hours: float, day: str = "today", schedule=None,data_mode="repository") -> str:
     """WRITE tool (needs human approval): add a study session to the planner."""
     schedule = SCHEDULE if schedule is None else schedule
     try:
         hours = float(duration_hours)
     except (TypeError, ValueError):
         return f"ERROR: duration_hours must be a number, got {duration_hours!r}."
-    if hours <= 0:
-        return "ERROR: duration_hours must be greater than 0."
+    if isinstance(duration_hours,bool) or not math.isfinite(hours) or hours<=0 or hours>MAX_HOURS_PER_DAY:
+        return "ERROR: duration_hours must be a finite number greater than 0 and at most 8."
+    if not isinstance(topic,str) or not topic.strip() or len(topic.strip())>100:return "ERROR: topic must be nonblank and at most 100 characters."
+    topic=topic.strip()
     day = normalize_day(day)
-    busy = _busy_hours(day)
+    if day.lower() not in WEEKDAYS:return "ERROR: please choose a valid weekday or ISO date."
+    busy = _busy_hours(day,data_mode)
     already = sum(s["hours"] for s in schedule if s["day"] == day)
     if busy + already + hours > MAX_HOURS_PER_DAY:
         free = max(0.0, MAX_HOURS_PER_DAY - busy - already)
@@ -160,7 +178,7 @@ def schedule_session(topic: str, duration_hours: float, day: str = "today", sche
     return f"SUCCESS: Scheduled a {hours:g}-hour study session for '{topic}' on {day}."
 
 
-def view_schedule(schedule=None) -> str:
+def view_schedule(schedule=None,data_mode="repository") -> str:
     """READ tool: show everything currently scheduled."""
     schedule = SCHEDULE if schedule is None else schedule
     if not schedule:
@@ -168,9 +186,11 @@ def view_schedule(schedule=None) -> str:
     return "\n".join(f"- {s['day']}: {s['topic']} ({s['hours']:g} h)" for s in schedule)
 
 
-def cancel_session(topic: str, schedule=None) -> str:
+def cancel_session(topic: str, schedule=None,data_mode="repository") -> str:
     """WRITE tool (needs human approval): delete every session whose topic matches."""
     schedule = SCHEDULE if schedule is None else schedule
+    if not isinstance(topic,str) or not topic.strip() or len(topic.strip())>100:return "ERROR: choose a specific nonblank topic (maximum 100 characters)."
+    topic=topic.strip()
     before = len(schedule)
     schedule[:] = [s for s in schedule if str(topic).lower() not in s["topic"].lower()]
     removed = before - len(schedule)
@@ -241,7 +261,7 @@ Action: {"tool": "final_answer", "parameters": {"message": "<your reply to the s
 Rules:
 - Do ONE action per turn and then wait. The system will reply with "Observation: ...".
 - To plan the week: read_deadlines first, then check_free_time for a day before you schedule on it.
-- Book study sessions on days BEFORE the deadline, and keep each session under 4 hours when you can.
+- Never plan overdue tasks as upcoming; book study sessions on days BEFORE an upcoming deadline. The planner is a weekly weekday template, not a date-specific external calendar. Keep sessions under 4 hours when you can.
 - Never invent tool results. Use only what the Observation says.
 - If the human denies an action, do not retry the same thing. Offer a different plan instead.
 - If a tool returns ERROR, fix the arguments and try again.
@@ -254,19 +274,20 @@ Rules:
 _working_model = {"name": None}
 
 
-def call_llm(client, history):
+def call_llm(client, history, model_state=None):
     """history = list of (role, text) with role in {'user','model'}. Returns text."""
     from google.genai import types
 
     contents = [types.Content(role=r, parts=[types.Part.from_text(text=t)]) for r, t in history]
     config = types.GenerateContentConfig(system_instruction=SYSTEM_PROMPT, temperature=0.2)
-    models = [_working_model["name"]] if _working_model["name"] else MODEL_CANDIDATES
+    state=_working_model if model_state is None else model_state
+    models=list(dict.fromkeys(([state["name"]] if state.get("name") else [])+MODEL_CANDIDATES))
     last_error = None
     for model in models:
         for attempt in range(3):
             try:
                 resp = client.models.generate_content(model=model, contents=contents, config=config)
-                _working_model["name"] = model
+                state["name"] = model
                 return (resp.text or "").strip()
             except Exception as e:  # noqa: BLE001 - we inspect the message below
                 last_error = e
@@ -277,7 +298,7 @@ def call_llm(client, history):
                     time.sleep(2 ** attempt * 2)  # back off, then retry same model
                     continue
                 raise
-    raise RuntimeError(f"No Gemini model worked. Last error: {last_error}")
+    raise RuntimeError("No configured Gemini model could answer. Check your API key, model availability and quota.")
 
 
 # --------------------------------------------------------------------------
@@ -293,8 +314,9 @@ def parse_action(text: str):
     while pos != -1:
         try:
             obj, _ = decoder.raw_decode(text[pos:])
-            if isinstance(obj, dict) and "tool" in obj:
-                obj.setdefault("parameters", {})
+            if isinstance(obj,dict) and isinstance(obj.get("tool"),str):
+                obj.setdefault("parameters",{})
+                if not isinstance(obj["parameters"],dict):return None
                 return obj
         except json.JSONDecodeError:
             pass
@@ -319,8 +341,10 @@ class AgentSession:
     Every step is recorded in `events` (used for the printed log and the web UI trace).
     """
 
-    def __init__(self, client, schedule=None, max_steps=MAX_STEPS, on_event=None):
+    def __init__(self, client, schedule=None, max_steps=MAX_STEPS, on_event=None, data_mode="repository"):
         self.client = client
+        self.data_mode=data_mode
+        self.model_state={"name":None}
         self.schedule = SCHEDULE if schedule is None else schedule
         self.max_steps = max_steps
         self.on_event = on_event
@@ -349,7 +373,7 @@ class AgentSession:
             self.step_no += 1
 
             # ---- 1. THINK: ask the LLM what to do next ----------------------
-            reply = call_llm(self.client, self.history)
+            reply = call_llm(self.client, self.history,self.model_state)
             self.history.append(("model", reply))
             thought = get_thought(reply)
             if thought:
@@ -380,7 +404,8 @@ class AgentSession:
                 self._observe(f"ERROR: unknown tool '{tool}'. Available: {', '.join(TOOLS)}.", "error")
                 continue
             reason = risk_reason(tool, params)
-            if reason:
+            if tool in WRITE_TOOLS:
+                reason=reason or "it changes your schedule"
                 self.pending = {"tool": tool, "params": params, "reason": reason}
                 self._emit("approval_request", tool=tool, params=params, text=reason)
                 return self
@@ -389,21 +414,25 @@ class AgentSession:
 
     def resolve(self, approved):
         """Human's decision on the pending action."""
-        p, self.pending = self.pending, None
-        self._emit("approval_result", approved=bool(approved), tool=p["tool"])
+        p,self.pending=self.pending,None
+        if p is None:return self  # stale or duplicate approval cannot execute twice
+        approved=approved is True
+        self._emit("approval_result", approved=approved, tool=p["tool"])
         if approved:
-            self._execute(p["tool"], p["params"])
+            self._execute(p["tool"], p["params"],approved=True)
         else:
             self._observe("DENIED: The human did not approve this action, so it was NOT run. "
                           "Offer the student a safer alternative.", "denied")
         return self
 
-    def _execute(self, tool, params):
-        clean = {k: v for k, v in params.items() if k != "schedule"}   # LLM may not pick the schedule
+    def _execute(self, tool, params,approved=False):
+        if tool in WRITE_TOOLS and not approved:
+            self._observe("DENIED: Change requires explicit approval.","denied");return
+        clean = {k: v for k, v in params.items() if k not in {"schedule","data_mode"}}   # LLM may not pick the schedule
         try:
-            result = TOOLS[tool](**clean, schedule=self.schedule)
-        except TypeError as e:
-            result = f"ERROR: bad parameters for {tool}: {e}"
+            result = TOOLS[tool](**clean, schedule=self.schedule,data_mode=self.data_mode)
+        except (TypeError,ValueError,KeyError,OSError):
+            result = f"ERROR: Invalid parameters or unavailable data for {tool}."
         self._observe(result, "error" if str(result).startswith("ERROR") else "ok")
 
     def _observe(self, text, status):
@@ -461,8 +490,9 @@ def make_client(api_key=None):
     from google import genai
     key = api_key or load_api_key()
     if not key:
-        raise SystemExit("No API key found. Copy .env.example to .env and put your GEMINI_API_KEY in it.")
-    return genai.Client(api_key=key)
+        raise SystemExit("No API key found. Set GEMINI_API_KEY in your environment or local .env file.")
+    from google.genai import types
+    return genai.Client(api_key=key,http_options=types.HttpOptions(timeout=45000))
 
 
 if __name__ == "__main__":

@@ -1,96 +1,48 @@
-# 🎓 StudyPilot: a Study Planner AI Agent
+# StudyPilot | AI Study Command Center
 
-Individual assignment: *Build Your Own AI Agent* — Shehryar Ali
+Individual AI-agent assignment — Shehryar Ali. StudyPilot reads a timetable, assignment deadlines and topic guidance through six Python tools, proposes a weekly study plan, and requires explicit human approval before booking or cancelling sessions. The original Colab submission is preserved; this repository's web and terminal implementation has been improved independently.
 
-A small AI agent, written from scratch in Python (no agent framework), for a student with many deadlines. It reads the student's deadlines and timetable from CSV files, checks free time, and books study sessions. **It always asks a human before it changes or deletes anything.**
+## Planner workspace
 
-Two ways to run it: a **Streamlit web app** (`app.py`) and a **Colab notebook**. Both use the same agent code in `agent.py`.
+- A responsive study dashboard, private weekly plan, source-data view and observable tool activity / approval timeline.
+- Original checked-in `deadlines.csv`, `timetable.csv` and `topics.csv` are read from the project root (the original notebook's `data/` layouts also work). Actual deadline dates remain unchanged, and overdue entries are clearly marked. You can deliberately choose **Rolling sample dates (demo)** to rehearse the planning workflow with synthetic deadlines relative to today.
+- The default mode without API key is **Offline demo**, a deterministic scripted stand-in. It isn't a real LLM or external calendar. **Gemini (live)** requires an API credential and uses the existing tool loop.
+- Every proposed booking or cancellation is a separate in-app approval action. Capacity, finite positive hours, recognized weekday and nonblank topic are checked in application code; repeated approvals cannot run twice. The model cannot select another user's schedule or silently change the data source. Invalid/missing days do not become free slots.
+- All sessions belong to the current visitor's private weekly template. A date is mapped to a weekday, not a real calendar record. Nothing is sent to Google Calendar. Resetting the plan explicitly asks for confirmation.
 
-## How the agent works: Think → Act → Observe
-
-```
-User request
-   │
-   ▼
-THINK    Gemini reads the conversation and replies  "Thought: ...  Action: {json}"
-   │
-   ▼
-ACT      My code parses the action.
-         • read tool   → runs immediately
-         • write tool  → PAUSES and asks the human (Approve / Deny). Denied = never runs.
-   │
-   ▼
-OBSERVE  The tool result is added to the conversation, then back to THINK
-   │      (repeats until "final_answer" or the step limit of 12)
-   ▼
-Final answer
-```
-
-| Requirement from the brief | Where |
-|---|---|
-| LLM as the brain | Gemini via `google-genai` (`call_llm` in `agent.py`) |
-| At least 3 tools written by me | 6 tools, below |
-| A loop I wrote | `AgentSession.advance()` / `run_agent()` |
-| Step limit | `MAX_STEPS = 12` |
-| Human approval before send / delete / change | `schedule_session` and `cancel_session` always wait for a yes |
-| Printed log of every step | `THINK` / `ACT` / `OBSERVE` lines (terminal) and a colour-coded trace (web app) |
-| API key not in code | Read from `.env` (local) or Streamlit secrets (deployed) |
-| Real or realistic data | `data/deadlines.csv`, `data/timetable.csv`, `data/topics.csv` |
-
-### Tools
-
-| Tool | What it does | Approval |
+| Tool | Function | Policy |
 |---|---|---|
-| `read_deadlines()` | Reads `deadlines.csv`, soonest first | no (read-only) |
-| `get_topic_info(topic)` | Difficulty and study hours from `topics.csv` | no |
-| `check_free_time(day)` | Free hours = daily limit − classes − bookings | no |
-| `view_schedule()` | Lists booked sessions | no |
-| `schedule_session(topic, hours, day)` | Adds a session (rejects bad input or an overfull day) | **yes** |
-| `cancel_session(topic)` | Deletes sessions for a topic | **yes** |
+| `read_deadlines()` | Read recorded deadlines | Automatic read |
+| `get_topic_info(topic)` | Read topic guidance | Automatic read |
+| `check_free_time(day)` | Timetable minus booked hours | Automatic read |
+| `view_schedule()` | List booked sessions | Automatic read |
+| `schedule_session(topic, duration_hours, day)` | Add valid study session | Explicit approval |
+| `cancel_session(topic)` | Delete matching study sessions | Explicit approval |
 
-The approval box also warns when a session is longer than 3 hours or falls on a weekend.
+The agent reads a user request, asks for one JSON action, executes read tools directly and pauses for approval on writes; then receives the tool observation. The hard 12-step limit prevents an unbounded loop. The interface shows tool actions, observable results and approval decisions rather than treating model claims as proof of a successful booking.
 
-## Run it locally
+## Run locally
+
+Use Python 3.12 (tested web runtime):
 
 ```bash
+python -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env          # then open .env and paste your GEMINI_API_KEY
-streamlit run app.py          # web app
-python agent.py               # or: terminal version with the printed step log
-python test_agent.py && python test_app.py    # tests (no API key needed)
+streamlit run app.py
 ```
 
-Get a free key at https://aistudio.google.com/apikey. No key? Pick **Offline demo** in the web app's sidebar. It is a scripted stand-in (not an AI) so the interface can be tried without a key.
+No key is needed for Offline demo. To use Gemini set `GEMINI_API_KEY` or `GOOGLE_API_KEY` in the environment, a local `.env` (ignored by Git), or Streamlit Secrets. The web app also supports a session-only password field. The API key is never embedded in source. No key? Leave the scripted demo selected. For the original terminal agent, set the key and run `python agent.py`.
 
-## Deploy on Streamlit Community Cloud (free)
+## Deploy on Streamlit Community Cloud
 
-1. Push this folder to a **public GitHub repo** (`.env` and `secrets.toml` are in `.gitignore`, so your key is not uploaded).
-2. Go to https://share.streamlit.io → **Create app** → pick the repo, branch `main`, main file `app.py`.
-3. Open **Advanced settings → Secrets** and paste: `GEMINI_API_KEY = "your-key-here"`
-4. Click **Deploy**. You get a public link to submit.
+Select the repository and branch, main file `app.py`, Python 3.12. Add `GEMINI_API_KEY` in Advanced settings → Secrets only if enabling live mode. Do not publish the secret itself. Users should review each requested write before approval.
 
-Each visitor gets their own private schedule. Visitors cannot see your key.
+## Verification
 
-## Run the notebook in Colab
+```bash
+pip install pytest
+python -m pytest -q test_agent.py test_app.py
+```
 
-Upload `Shehryar_Ali_Agent_Assignment.ipynb`, add a Colab secret named `GEMINI_API_KEY` (key icon, left panel), then *Runtime → Run all*. Type `yes` / `no` when a demo asks for approval.
-
-## Files
-
-| File | Purpose |
-|---|---|
-| `app.py` | Streamlit web interface |
-| `agent.py` | The agent: tools, approval policy, prompt, loop, Gemini call |
-| `demo_llm.py` | Scripted offline stand-in for the LLM (web app demo mode and tests only) |
-| `data/*.csv` | Sample deadlines, timetable and topics. Edit freely; delete a file to regenerate it |
-| `Shehryar_Ali_Agent_Assignment.ipynb` | Colab version with four demos |
-| `test_agent.py`, `test_app.py` | 11 agent tests and 4 interface tests |
-| `REFLECTION.md` | Half-page reflection |
-| `VIDEO_SCRIPT.md` | Shot-by-shot script for the 2–3 minute demo video |
-| `.env.example`, `.streamlit/` | Key template, theme and secrets template |
-
-## Limitations
-
-- The schedule lives in memory and resets when the app restarts. A real version would use Google Calendar or a database.
-- Deadlines and topics come from small CSV files.
-- The LLM can still choose a poor plan, which is why every change needs a human yes.
+The test suite verifies application-side approval and denial, isolated schedules, parser handling and model fallback, capacity and invalid numeric rejection (NaN/Infinity included), replay protection, actual source dates vs explicitly generated sample dates, and the headless Streamlit interface in keyless offline mode. No paid/live Gemini calls were made. The notebook `Shehryar_Ali_Agent_Assignment.ipynb` is the original coursework; the web/CLI improvements do not represent a new live notebook run. The private schedule is in memory and resets when the app session ends.

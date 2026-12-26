@@ -1,462 +1,176 @@
+"""StudyPilot — native Streamlit workspace for the existing six-tool agent.
+Actual schedule writes still pass through AgentSession.resolve after approval.
 """
-StudyPilot - Streamlit front end for the Study Planner AI Agent.
-
-Run locally:  streamlit run app.py
-The agent logic (think -> act -> observe loop, tools, approval gate) lives in agent.py.
-This file is only the interface. It never contains an API key.
-"""
+from __future__ import annotations
 import html
 import json
 from datetime import date
-
 import pandas as pd
 import streamlit as st
-
 import agent
 from demo_llm import DemoClient
 
-st.set_page_config(page_title="StudyPilot | AI Study Planner", page_icon="🎓", layout="wide",
-                   initial_sidebar_state="expanded")
+st.set_page_config(page_title='StudyPilot | Weekly study command center',page_icon='🎓',layout='wide',initial_sidebar_state='auto')
+CSS='''<style>
+.stApp{background:#f3f6f9;color:#1e2c42}.block-container{max-width:1220px;padding-top:4rem;padding-bottom:3rem}.stApp [data-testid="stHeader"]{background:#f3f6f9b8}#MainMenu,footer{visibility:hidden}section[data-testid="stSidebar"]{background:#e8edf5;border-right:1px solid #dae2ee}section[data-testid="stSidebar"] p,section[data-testid="stSidebar"] label{color:#283b56}.brand{font-size:1.43rem;color:#14233c;font-weight:850;letter-spacing:-.045em}.brand span{color:#3659b5}.hero{background:#14233c;border-radius:22px;color:#e9f0ff;display:grid;grid-template-columns:minmax(0,1fr) minmax(170px,250px);align-items:center;gap:22px;padding:clamp(22px,4vw,34px);margin-bottom:19px;overflow:hidden}.hero .eyebrow{color:#a0b6e8;text-transform:uppercase;font-weight:700;letter-spacing:.14em;font-size:11px}.hero h1{color:#fff;font-size:clamp(1.8rem,4vw,2.8rem);font-weight:850;line-height:1.04;margin:9px 0 12px;letter-spacing:-.055em}.hero p{color:#bed0ed;line-height:1.55;margin:0;max-width:680px}.tag{display:inline-block;font-size:11px;font-weight:700;background:#253957;border:1px solid #385075;padding:5px 10px;margin:12px 6px 0 0;border-radius:30px;color:#dbe8ff}.heroart{border:1px solid #435674;background:#1a2b46;padding:16px;border-radius:13px;color:#e5eeff;transform:rotate(-3deg);box-shadow:9px 9px #0d1a30}.heroart strong{font-size:12px;letter-spacing:.09em;display:block;margin-bottom:12px}.heroart .weekline{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}.heroart .weekline i{background:#3d5278;border-radius:5px;height:26px}.heroart .weekline i:nth-child(2n){background:#5c7dd0}.heroart .weekline i:nth-child(5){background:#78c7b1}.heroart div:last-child{color:#a8bfdd;font-size:12px;margin-top:12px}.metric{background:#fff;border:1px solid #dce4ef;border-radius:15px;padding:14px 16px;min-height:104px;color:#1d2c43}.metric .lbl{font-size:10px;font-weight:800;letter-spacing:.11em;color:#687b96;text-transform:uppercase}.metric .val{display:block;font-size:1.9rem;line-height:1.12;font-weight:850;margin-top:7px;overflow-wrap:anywhere}.metric .sub{color:#657894;font-size:.78rem;margin-top:4px}.metric.green{border-left:4px solid #3c9b83}.metric.blue{border-left:4px solid #4c6ed0}.metric.amber{border-left:4px solid #d49739}.metric.red{border-left:4px solid #c96767}.welcome{background:#fff;border:1px solid #dce4ef;padding:20px;border-radius:16px;margin-bottom:12px;color:#20344e}.welcome h3{margin:0 0 5px;color:#20344e}.welcome p{margin:0;color:#586d85}.stButton>button,.stDownloadButton>button{border-radius:10px;font-weight:700}.stButton>button[kind="primary"]{background:#3659b5;color:white;border-color:#3659b5}.stButton>button[kind="primary"] p,.stButton>button[kind="primary"] span{color:white!important}.stTabs [data-baseweb="tab"]{font-weight:700}.stTabs [aria-selected="true"]{color:#3659b5!important}[data-testid="stChatMessage"]{background:#fff;border:1px solid #dbe3ef;border-radius:14px;padding:11px 14px;margin-bottom:7px}.safe-note{background:#dceee6;border:1px solid #bad9c9;padding:11px;border-radius:11px;color:#245b4c;font-size:.84rem;line-height:1.5}.approval{background:#fff6e4;border:1.5px solid #e2b554;border-radius:16px;padding:17px;color:#66430d;margin-bottom:8px}.approval .title{font-size:1.05rem;font-weight:850}.approval .instruction{font-size:.83rem;color:#775a2e;line-height:1.5}.approval .detail{background:#fff;border:1px solid #ead0a0;color:#29384a;border-radius:9px;margin:10px 0;padding:10px;overflow-wrap:anywhere}.trace{border-left:2px solid #d4deef;margin:8px 0 4px 8px;padding-left:12px;color:#344761}.trace-row{display:grid;grid-template-columns:90px minmax(0,1fr);gap:8px;margin:6px 0;align-items:start;font-size:.85rem}.trace-row .chip{font-size:10px;letter-spacing:.04em;font-weight:850;color:#294b98;background:#e6eefc;padding:5px;text-align:center;border-radius:6px}.trace-row .chip.warn{color:#775214;background:#fff0d4}.trace-row .chip.good{background:#dcf1e6;color:#24614c}.trace-row .chip.bad{background:#f9e1e1;color:#962f2f}.trace-row .text{overflow-wrap:anywhere;white-space:pre-wrap}.week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:7px}.day{background:#fff;border:1px solid #dce4ef;border-radius:13px;padding:12px 9px;min-width:0;min-height:190px;color:#21334d}.day.today{border:2px solid #4c6ed0}.day.weekend{background:#f6f9ff}.day .name{font-weight:850;display:flex;justify-content:space-between;gap:4px}.day .name small{color:#3659b5;font-size:9px;letter-spacing:.07em}.day .notes{font-size:.74rem;color:#6d809a;margin:8px 0;min-height:35px;overflow-wrap:anywhere}.bar{height:7px;background:#edf1f8;display:flex;border-radius:99px;overflow:hidden;margin-bottom:9px}.bar i{display:block;height:100%}.bar .cls{background:#b3c2dd}.bar .study{background:#4c6ed0}.session{background:#e7eefc;color:#2d4e9e;padding:7px;border-radius:7px;margin:5px 0;font-size:.8rem;font-weight:700;overflow-wrap:anywhere}.session small{display:block;font-weight:500}.free{font-size:.78rem;color:#286853;margin-top:8px;font-weight:750}.empty{font-size:.77rem;color:#7387a0;min-height:45px}.datahint{background:#edf3fc;color:#31486a;border:1px solid #d1dff4;border-radius:10px;padding:11px;margin-bottom:12px;font-size:.85rem}.flow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.flow>div{background:white;border:1px solid #dce4ef;border-radius:13px;padding:15px;color:#243752}.flow strong{display:block;color:#3659b5;margin-bottom:6px}.flow p{font-size:.86rem;margin:0}.footer-note{font-size:.78rem;color:#637795}@media(max-width:950px){.week{grid-template-columns:repeat(4,minmax(0,1fr))}}@media(max-width:600px){.hero{grid-template-columns:1fr;padding:22px}.heroart{display:none}.week{grid-template-columns:repeat(2,minmax(0,1fr))}.flow{grid-template-columns:1fr}.trace-row{grid-template-columns:72px minmax(0,1fr)}.metric .val{font-size:1.5rem}.block-container{padding-top:3.5rem}}
+</style>'''
+st.markdown(CSS,unsafe_allow_html=True)
+ss=st.session_state
+for key,value in [('schedule',[]),('messages',[]),('session',None),('stats',{'approved':0,'denied':0}),('queued',None),('reset_confirm',False)]:ss.setdefault(key,value)
+EXAMPLES=[('🗓️ Plan my week','Plan my week from my deadlines.'),('📘 Book Python','Look up Python and schedule a session on Monday.'),('⚠️ Long weekend session','Book a 5 hour Physics session on Saturday.'),('🗑️ Cancel a topic','Cancel my Calculus sessions.')]
 
-# --------------------------------------------------------------------------------------
-# Styling
-# --------------------------------------------------------------------------------------
-st.markdown("""
-<style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
-html, body, [class*="css"], .stApp { font-family: 'Inter', sans-serif; }
-#MainMenu, footer { visibility: hidden; }
-header[data-testid="stHeader"] { background: transparent; }
-.block-container { padding-top: 1.6rem; padding-bottom: 3rem; max-width: 1180px; }
+def esc(x):return html.escape(str(x),quote=True)
+def key_from_secrets():
+    try:return st.secrets.get('GEMINI_API_KEY') or st.secrets.get('GOOGLE_API_KEY')
+    except Exception:return None
 
-/* hero */
-.hero { background: linear-gradient(120deg, #4338CA 0%, #6D5BF0 55%, #8B7CF7 100%);
-        border-radius: 20px; padding: 28px 32px; color: #fff; margin-bottom: 18px;
-        box-shadow: 0 14px 34px -16px rgba(67,56,202,.65); position: relative; overflow: hidden; }
-.hero:after { content: ""; position: absolute; right: -60px; top: -70px; width: 260px; height: 260px;
-              border-radius: 50%; background: rgba(255,255,255,.10); }
-.hero h1 { margin: 0 0 6px 0; font-size: 2.05rem; font-weight: 800; letter-spacing: -.02em; color: #fff; }
-.hero p { margin: 0; font-size: 1.02rem; opacity: .92; max-width: 640px; line-height: 1.5; }
-.hero .pill { display: inline-block; margin: 14px 8px 0 0; padding: 5px 12px; border-radius: 99px;
-              background: rgba(255,255,255,.16); font-size: .78rem; font-weight: 600; }
-
-/* KPI cards */
-.kpi { background: #fff; border: 1px solid #E7E9F2; border-radius: 16px; padding: 16px 18px;
-       box-shadow: 0 1px 2px rgba(20,24,50,.04); }
-.kpi .label { font-size: .74rem; font-weight: 600; color: #6B7186; text-transform: uppercase; letter-spacing: .06em; }
-.kpi .value { font-size: 1.85rem; font-weight: 800; color: #1B2033; line-height: 1.15; margin-top: 4px; }
-.kpi .sub { font-size: .78rem; color: #8A90A6; margin-top: 2px; }
-.kpi.accent { border-left: 4px solid #4F46E5; } .kpi.good { border-left: 4px solid #10B981; }
-.kpi.warn { border-left: 4px solid #F59E0B; }   .kpi.bad { border-left: 4px solid #EF4444; }
-
-/* tabs */
-.stTabs [data-baseweb="tab-list"] { gap: 6px; border-bottom: 1px solid #E3E6F0; }
-.stTabs [data-baseweb="tab"] { height: 44px; padding: 0 16px; border-radius: 10px 10px 0 0; font-weight: 600; }
-.stTabs [aria-selected="true"] { color: #4F46E5 !important; }
-
-/* chat */
-[data-testid="stChatMessage"] { background: #fff; border: 1px solid #E7E9F2; border-radius: 16px;
-                                padding: 14px 16px; box-shadow: 0 1px 2px rgba(20,24,50,.04); }
-.stChatInput textarea { font-family: 'Inter', sans-serif; }
-
-/* agent trace */
-.trace { border-left: 2px solid #E1E4F0; margin: 4px 0 4px 8px; padding-left: 16px; }
-.step-title { font-size: .72rem; font-weight: 700; letter-spacing: .08em; color: #8A90A6;
-              text-transform: uppercase; margin: 14px 0 6px -26px; }
-.step-title span { background: #F5F6FB; padding-right: 8px; }
-.row { display: flex; gap: 10px; align-items: flex-start; margin: 6px 0; font-size: .9rem; line-height: 1.45; }
-.chip { flex: 0 0 82px; text-align: center; font-size: .66rem; font-weight: 800; letter-spacing: .07em;
-        padding: 4px 0; border-radius: 7px; margin-top: 2px; }
-.c-think { background: #E8EEFF; color: #3451C7; } .c-act { background: #EFE7FF; color: #6B3FD0; }
-.c-ok { background: #DDF6EC; color: #0B7A55; }    .c-err { background: #FFE5E5; color: #C0292A; }
-.c-ask { background: #FFF0D2; color: #A86100; }   .c-final { background: #1B2033; color: #fff; }
-.row code { background: #F1F2F8; border-radius: 6px; padding: 2px 7px; font-size: .82rem; color: #2B3150; }
-.row .txt { flex: 1; color: #2B3150; white-space: pre-wrap; word-break: break-word; }
-
-/* approval card */
-.approve { background: linear-gradient(180deg,#FFF8E6,#FFF3D6); border: 1.5px solid #F4C150; border-radius: 18px;
-           padding: 18px 20px; margin: 8px 0 10px 0; box-shadow: 0 10px 24px -14px rgba(217,150,0,.55); }
-.approve .ttl { font-weight: 800; font-size: 1.05rem; color: #7A4A00; display: flex; gap: 8px; align-items: center; }
-.approve .what { background: #fff; border: 1px solid #F1D58B; border-radius: 12px; padding: 12px 14px;
-                 margin: 12px 0 8px 0; font-size: .98rem; color: #2B3150; }
-.approve .what b { color: #1B2033; }
-.reason { display: inline-block; background: #FFE3A3; color: #7A4A00; font-size: .76rem; font-weight: 600;
-          padding: 3px 10px; border-radius: 99px; margin: 2px 6px 2px 0; }
-
-/* planner */
-.week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px; }
-.day { background: #fff; border: 1px solid #E7E9F2; border-radius: 14px; padding: 12px 10px; min-height: 210px; }
-.day.weekend { background: #FBFAFF; } .day.today { border: 2px solid #4F46E5; }
-.day .name { font-weight: 800; font-size: .86rem; color: #1B2033; display: flex; justify-content: space-between; }
-.day .name small { color: #4F46E5; font-weight: 700; font-size: .66rem; letter-spacing: .05em; }
-.day .cls { font-size: .72rem; color: #8A90A6; margin: 4px 0 8px 0; }
-.bar { height: 6px; background: #EEF0F7; border-radius: 99px; overflow: hidden; display: flex; margin-bottom: 10px; }
-.bar i { display: block; height: 100%; } .bar .b-cls { background: #C9CEE3; } .bar .b-study { background: #4F46E5; }
-.sess { border-radius: 9px; padding: 7px 9px; margin-bottom: 6px; font-size: .78rem; font-weight: 600; line-height: 1.25; }
-.sess small { display: block; font-weight: 500; opacity: .8; }
-.free { font-size: .72rem; color: #0B7A55; font-weight: 600; margin-top: 6px; }
-.empty { color: #B1B6C8; font-size: .76rem; text-align: center; margin-top: 26px; }
-@media (max-width: 900px) { .week { grid-template-columns: repeat(2, minmax(0,1fr)); } }
-
-/* how it works */
-.flow { display: flex; gap: 12px; flex-wrap: wrap; align-items: stretch; margin: 6px 0 14px 0; }
-.flow .node { flex: 1 1 180px; background: #fff; border: 1px solid #E7E9F2; border-radius: 16px; padding: 16px; }
-.flow .node h4 { margin: 0 0 4px 0; font-size: 1rem; } .flow .node p { margin: 0; font-size: .86rem; color: #5B6178; }
-.flow .arrow { align-self: center; font-size: 1.4rem; color: #9AA0B8; }
-.welcome { background: #fff; border: 1px dashed #CBD0E4; border-radius: 18px; padding: 22px 24px; margin-bottom: 12px; }
-.welcome h3 { margin: 0 0 6px 0; } .welcome p { margin: 0; color: #5B6178; }
-
-section[data-testid="stSidebar"] { background: #fff; border-right: 1px solid #E7E9F2; }
-section[data-testid="stSidebar"] .brand { font-size: 1.35rem; font-weight: 800; letter-spacing: -.01em; }
-section[data-testid="stSidebar"] .brand span { color: #4F46E5; }
-.safe-note { background: #F2F4FF; border: 1px solid #DDE1FA; border-radius: 12px; padding: 11px 13px;
-             font-size: .82rem; color: #34407C; line-height: 1.45; }
-.stButton > button { border-radius: 10px; font-weight: 600; }
-</style>
-""", unsafe_allow_html=True)
-
-# --------------------------------------------------------------------------------------
-# State
-# --------------------------------------------------------------------------------------
-ss = st.session_state
-ss.setdefault("schedule", [])          # this visitor's own calendar (never shared with others)
-ss.setdefault("messages", [])          # finished chat turns
-ss.setdefault("session", None)         # the AgentSession currently running / waiting for approval
-ss.setdefault("stats", {"approved": 0, "denied": 0})
-ss.setdefault("queued", None)
-
-PALETTE = [("#E8EEFF", "#3451C7"), ("#EFE7FF", "#6B3FD0"), ("#DDF6EC", "#0B7A55"),
-           ("#FFE9D6", "#B25300"), ("#FFE3EC", "#B5265A"), ("#E0F4FA", "#0E6F8C")]
-EXAMPLES = [
-    ("🗓️ Plan my week", "Plan my week from my deadlines."),
-    ("📘 Book Python", "Look up Python and schedule a session on Monday."),
-    ("⚠️ Long weekend session", "Book a 5 hour Physics session on Saturday."),
-    ("🗑️ Cancel a topic", "Cancel my Calculus sessions."),
-]
-
-
-def secret_key():
-    try:
-        return st.secrets.get("GEMINI_API_KEY") or st.secrets.get("GOOGLE_API_KEY")
-    except Exception:
-        return None
-
-
-# --------------------------------------------------------------------------------------
-# Sidebar
-# --------------------------------------------------------------------------------------
 with st.sidebar:
-    st.markdown('<div class="brand">🎓 Study<span>Pilot</span></div>', unsafe_allow_html=True)
-    st.caption("An AI agent that plans your study time.")
+    st.markdown('<div class="brand">Study<span>Pilot</span></div>',unsafe_allow_html=True);st.caption('Weekly study command center');st.divider()
+    configured=key_from_secrets() or agent.load_api_key()
+    brain=st.radio('Agent mode',['Gemini (live)','Offline demo'],index=0 if configured else 1,disabled=ss.session is not None,help='Offline demo uses scripted rules, not a live AI model.')
+    api_key=configured
+    if brain=='Gemini (live)':
+        if configured:st.success('Gemini key configured')
+        else:api_key=st.text_input('Gemini API key',type='password',placeholder='Session only').strip()
+    else:st.info('Offline demo: deterministic scripted agent, no API key or network.')
+    data_choice=st.selectbox('Data source',['Repository CSV (as recorded)','Rolling sample dates (demo)'],index=0 if brain=='Gemini (live)' else 1,disabled=ss.session is not None or bool(ss.schedule),help='Rolling sample deadlines are illustrative dates relative to today. Original CSVs remain unchanged.')
+    data_mode='demo' if data_choice.startswith('Rolling') else 'repository'
+    if data_mode=='demo':st.caption('Illustrative rolling deadlines. Timetable and topic records use the checked-in sample files.')
+    st.divider();st.markdown('**Quick requests**')
+    for label,text in EXAMPLES:
+        if st.button(label,key=f'ex_{label}',width='stretch',disabled=ss.session is not None):ss.queued=text
+    st.markdown('<div class="safe-note">Read tools run automatically. Every schedule change, including cancellations, waits for your explicit approval.</div>',unsafe_allow_html=True)
     st.divider()
-
-    configured_key = secret_key() or agent.load_api_key()
-    st.markdown("**Agent brain**")
-    brain = st.radio("Brain", ["Gemini (live)", "Offline demo"], index=0 if configured_key else 1,
-                     label_visibility="collapsed",
-                     help="Offline demo is a scripted stand-in (no AI, no key) for trying the interface.")
-    api_key = configured_key
-    if brain == "Gemini (live)":
-        if configured_key:
-            st.success("API key loaded from secrets / .env", icon="🔑")
-        else:
-            api_key = st.text_input("Gemini API key", type="password", placeholder="Paste key (kept in memory only)")
-        if agent._working_model["name"]:
-            st.caption(f"Model in use: `{agent._working_model['name']}`")
-    else:
-        st.info("Scripted demo: no real LLM is used.", icon="🧪")
-
-    st.markdown("**Try an example**")
-    for label, text in EXAMPLES:
-        if st.button(label, width="stretch", disabled=ss.session is not None, key=f"ex_{label}"):
-            ss.queued = text
-    st.divider()
-    st.markdown('<div class="safe-note">🛡️ <b>You stay in control.</b> Reading is automatic. '
-                'Anything that <b>changes or deletes</b> your schedule waits for your approval.</div>',
-                unsafe_allow_html=True)
-    st.write("")
-    c1, c2 = st.columns(2)
-    if c1.button("Clear chat", width="stretch", disabled=ss.session is not None):
-        ss.messages = []
-        st.rerun()
-    if c2.button("Reset plan", width="stretch", disabled=ss.session is not None):
-        ss.schedule.clear()
-        ss.stats = {"approved": 0, "denied": 0}
-        st.rerun()
-
-
-# --------------------------------------------------------------------------------------
-# Agent plumbing
-# --------------------------------------------------------------------------------------
-@st.cache_resource(show_spinner=False)
-def _gemini_client(key):
-    return agent.make_client(key)
-
-
-def get_client():
-    if brain == "Offline demo":
-        return DemoClient()
-    if not api_key:
-        return None
-    return _gemini_client(api_key)
+    if st.button('Clear conversation',disabled=ss.session is not None,width='stretch'):ss.messages=[];st.rerun()
+    if st.button('Reset weekly plan',disabled=ss.session is not None or not ss.schedule,width='stretch'):ss.reset_confirm=True
+    if ss.reset_confirm and ss.session is None:
+        st.warning('Remove all sessions from this private weekly plan?')
+        c1,c2=st.columns(2)
+        if c1.button('Confirm reset',type='primary'):ss.schedule.clear();ss.stats={'approved':0,'denied':0};ss.reset_confirm=False;st.rerun()
+        if c2.button('Keep plan'):ss.reset_confirm=False;st.rerun()
 
 
 def finish_turn():
-    """Move a finished AgentSession into the chat history."""
-    sess = ss.session
+    sess=ss.session
     if sess is not None and sess.done:
-        ss.messages.append({"role": "assistant", "events": sess.events,
-                            "content": sess.final or "I could not finish this request. Please try rephrasing it."})
-        ss.session = None
+        ss.messages.append({'role':'assistant','events':sess.events,'content':sess.final or 'The agent reached its step limit or could not finish. Try a smaller request.','mode':getattr(sess,'display_mode','')});ss.session=None
 
 
 def advance():
-    """Run the agent until it finishes or needs approval."""
-    try:
-        ss.session.advance()
-    except Exception as e:  # noqa: BLE001 - show a friendly message instead of a stack trace
-        events = ss.session.events
-        ss.messages.append({"role": "assistant", "events": events, "error": True,
-                            "content": f"⚠️ The AI model could not be reached.\n\n`{str(e)[:300]}`\n\n"
-                                       "Check your API key and connection, or switch to **Offline demo** in the sidebar."})
-        ss.session = None
+    try:ss.session.advance()
+    except Exception:
+        sess=ss.session
+        ss.messages.append({'role':'assistant','events':sess.events,'content':'The agent could not continue. Check the model configuration and connection, or try Offline demo. Only actions you explicitly approved may have changed your plan.','mode':getattr(sess,'display_mode','')});ss.session=None
         return
     finish_turn()
 
 
 def start_turn(prompt):
-    ss.messages.append({"role": "user", "content": prompt})
-    client = get_client()
-    if client is None:
-        ss.messages.append({"role": "assistant", "error": True, "events": [],
-                            "content": "🔑 No API key found. Add one in the sidebar, in `.env`, or in Streamlit secrets "
-                                       "(or choose **Offline demo**)."})
-        return
-    ss.session = agent.AgentSession(client, schedule=ss.schedule).start(prompt)
-    with st.spinner("Agent is working: think → act → observe…"):
-        advance()
+    prompt=prompt.strip()[:1000]
+    if not prompt:return
+    ss.messages.append({'role':'user','content':prompt})
+    if brain=='Gemini (live)' and not api_key:
+        ss.messages.append({'role':'assistant','events':[],'content':'Gemini is not configured. Add a key in settings or select Offline demo.','mode':brain});return
+    try:client=DemoClient(data_mode) if brain=='Offline demo' else agent.make_client(api_key)
+    except (Exception,SystemExit):
+        ss.messages.append({'role':'assistant','events':[],'content':'Could not initialize the selected agent. Check your key or use Offline demo.','mode':brain});return
+    ss.session=agent.AgentSession(client,schedule=ss.schedule,data_mode=data_mode).start(prompt);ss.session.display_mode=brain
+    with st.spinner('Running the planning tools…'):advance()
 
 
 def decide(approved):
-    """Callback for the Approve / Deny buttons."""
-    ss.stats["approved" if approved else "denied"] += 1
-    ss.session.resolve(approved)
-    with st.spinner("Agent is continuing…"):
-        advance()
-
-
-# --------------------------------------------------------------------------------------
-# Rendering helpers
-# --------------------------------------------------------------------------------------
-def esc(x):
-    return html.escape(str(x))
+    if ss.session is None or ss.session.pending is None:return
+    ss.stats['approved' if approved else 'denied']+=1
+    ss.session.resolve(bool(approved))
+    with st.spinner('Continuing after your decision…'):advance()
 
 
 def trace_html(events):
-    out, last = ['<div class="trace">'], 0
-    for e in events:
-        k = e["kind"]
-        if k == "user":
-            continue
-        if e["step"] != last and e["step"] > 0:
-            last = e["step"]
-            out.append(f'<div class="step-title"><span>Step {last}</span></div>')
-        if k == "think":
-            row = ("c-think", "THINK", f'<div class="txt">{esc(e["text"])}</div>')
-        elif k == "act":
-            row = ("c-act", "ACT", f'<div class="txt"><code>{esc(e["tool"])}({esc(json.dumps(e["params"]))})</code></div>')
-        elif k == "observe":
-            cls = {"ok": "c-ok", "error": "c-err", "denied": "c-err"}[e["status"]]
-            label = {"ok": "OBSERVE", "error": "ERROR", "denied": "DENIED"}[e["status"]]
-            row = (cls, label, f'<div class="txt">{esc(e["text"])}</div>')
-        elif k == "approval_request":
-            row = ("c-ask", "APPROVAL", f'<div class="txt">Waiting for human: {esc(e["text"])}</div>')
-        elif k == "approval_result":
-            row = (("c-ok", "APPROVED", '<div class="txt">You approved this action.</div>') if e["approved"]
-                   else ("c-err", "DENIED", '<div class="txt">You denied this action.</div>'))
-        elif k == "final":
-            row = ("c-final", "FINAL", '<div class="txt">Answer sent to the student.</div>')
-        else:
-            row = ("c-err", "NOTE", f'<div class="txt">{esc(e["text"])}</div>')
-        out.append(f'<div class="row"><div class="chip {row[0]}">{row[1]}</div>{row[2]}</div>')
-    out.append("</div>")
-    return "".join(out)
+    rows=[]
+    for event in events:
+        kind=event['kind'];step=event.get('step',0)
+        if kind in ('user','think'):continue # present observable actions/observations, not hidden reasoning
+        tone='';label=f'STEP {step}';text=''
+        if kind=='act':text=f"{event.get('tool')}({json.dumps(event.get('params',{}),ensure_ascii=False)})"
+        elif kind=='observe':tone='good' if event.get('status')=='ok' else 'bad';label='RESULT';text=event.get('text','')
+        elif kind=='approval_request':tone='warn';label='APPROVAL';text=event.get('text','')
+        elif kind=='approval_result':tone='good' if event.get('approved') else 'bad';label='APPROVED' if event.get('approved') else 'DENIED';text='Your explicit decision was applied.'
+        elif kind=='final':tone='good';label='COMPLETE';text='Agent returned its final response.'
+        else:tone='bad';label='NOTE';text=event.get('text','')
+        rows.append(f'<div class="trace-row"><span class="chip {tone}">{esc(label)}</span><span class="text">{esc(text)}</span></div>')
+    return '<div class="trace">'+''.join(rows)+'</div>'
 
 
-def md(text):
-    return str(text).replace("\n", "  \n")
-
-
-def render_message(m):
-    avatar = "🧑‍🎓" if m["role"] == "user" else "🎓"
-    with st.chat_message(m["role"], avatar=avatar):
-        st.markdown(md(m["content"]))
-        if m.get("events"):
-            n = max((e["step"] for e in m["events"]), default=0)
-            with st.expander(f"🧠 Agent reasoning · {n} step{'s' if n != 1 else ''}"):
-                st.markdown(trace_html(m["events"]), unsafe_allow_html=True)
+def render_message(msg):
+    with st.chat_message(msg['role'],avatar='🧑‍🎓' if msg['role']=='user' else '🎓'):
+        st.markdown(msg['content']);
+        if msg.get('mode'):st.caption(msg['mode']+' · '+('scripted workflow' if msg['mode']=='Offline demo' else 'Gemini assisted'))
+        if msg.get('events'):
+            with st.expander('View tool activity and approval events'):st.markdown(trace_html(msg['events']),unsafe_allow_html=True)
 
 
 def approval_card(p):
-    params = p["params"]
-    if p["tool"] == "schedule_session":
-        what = (f'📘 Book <b>{esc(params.get("duration_hours"))} h</b> of <b>{esc(params.get("topic"))}</b> '
-                f'on <b>{esc(agent.normalize_day(params.get("day", "today")))}</b>')
+    params=p['params'];tool=p['tool']
+    if tool=='schedule_session':
+        day=agent.normalize_day(params.get('day','today'));what=f'Book <b>{esc(params.get("duration_hours"))} hours</b> of <b>{esc(params.get("topic"))}</b> on <b>{esc(day)}</b>.'
+        if str(params.get('day','')).strip()!=day:what+=f' Requested day: {esc(params.get("day","today"))}.'
     else:
-        what = f'🗑️ Delete all sessions about <b>{esc(params.get("topic"))}</b>'
-    reasons = "".join(f'<span class="reason">{esc(r.strip())}</span>' for r in p["reason"].split(", and "))
-    st.markdown(f'<div class="approve"><div class="ttl">✋ Your approval is needed</div>'
-                f'<div class="what">{what}</div>{reasons}</div>', unsafe_allow_html=True)
-    b1, b2, _ = st.columns([1, 1, 3])
-    b1.button("✅ Approve", type="primary", width="stretch", on_click=decide, args=(True,), key="approve_btn")
-    b2.button("✖ Deny", width="stretch", on_click=decide, args=(False,), key="deny_btn")
+        topic=str(params.get('topic','')).strip();matches=[s for s in ss.schedule if topic and topic.lower() in s['topic'].lower()];what=f'Cancel <b>{len(matches)} matching session(s)</b> for <b>{esc(topic or "invalid blank topic")}</b>.'
+        for s in matches:what+=f'<br>{esc(s["day"])} · {esc(s["topic"])} · {esc(s["hours"])} h'
+    st.markdown(f'<div class="approval"><div class="title">Your approval is required</div><div class="detail">{what}</div><div class="instruction">{esc(p["reason"])}. No change is applied until you approve. The application rechecks valid input and daily capacity.</div></div>',unsafe_allow_html=True)
+    b1,b2=st.columns(2);b1.button('Approve change',key='approve_btn',type='primary',width='stretch',on_click=decide,args=(True,));b2.button('Deny change',key='deny_btn',width='stretch',on_click=decide,args=(False,))
 
 
-def kpi(label, value, sub, tone):
-    return f'<div class="kpi {tone}"><div class="label">{label}</div><div class="value">{value}</div><div class="sub">{sub}</div></div>'
-
-
-# --------------------------------------------------------------------------------------
-# Queued example prompt (from the sidebar)
-# --------------------------------------------------------------------------------------
 if ss.queued and ss.session is None:
-    prompt, ss.queued = ss.queued, None
-    start_turn(prompt)
+    prompt,ss.queued=ss.queued,None;ss.reset_confirm=False;start_turn(prompt)
 
-# --------------------------------------------------------------------------------------
-# Header + KPIs
-# --------------------------------------------------------------------------------------
-st.markdown("""
-<div class="hero">
-  <h1>🎓 StudyPilot</h1>
-  <p>Your AI study planner. It reads your deadlines, checks your free time and books study sessions,
-     and it always asks before it changes anything.</p>
-  <span class="pill">🧠 Think → Act → Observe</span><span class="pill">🛠️ 6 custom tools</span>
-  <span class="pill">🛡️ Human approval on every change</span>
-</div>""", unsafe_allow_html=True)
-
-total_h = sum(s["hours"] for s in ss.schedule)
-k1, k2, k3, k4 = st.columns(4)
-k1.markdown(kpi("Sessions booked", len(ss.schedule), "in your weekly plan", "accent"), unsafe_allow_html=True)
-k2.markdown(kpi("Study hours", f"{total_h:g}", "planned this week", "accent"), unsafe_allow_html=True)
-k3.markdown(kpi("Approved by you", ss.stats["approved"], "actions allowed", "good"), unsafe_allow_html=True)
-k4.markdown(kpi("Blocked by you", ss.stats["denied"], "actions denied", "bad" if ss.stats["denied"] else "warn"),
-            unsafe_allow_html=True)
-st.write("")
-
-tab_chat, tab_week, tab_data, tab_how = st.tabs(["💬 Assistant", "📅 Weekly planner", "📂 My data", "🧠 How it works"])
-
-# --------------------------------------------------------------------------------------
-# Tab 1: chat
-# --------------------------------------------------------------------------------------
-with tab_chat:
+st.markdown('''<div class="hero"><div><div class="eyebrow">STUDYPILOT / ACADEMIC OPERATIONS</div><h1>Make room for<br>what matters.</h1><p>Turn workload and deadlines into a manageable weekly study plan. The planning agent reads your timetable, suggests actions, and waits for you before every change.</p><span class="tag">6 custom tools</span><span class="tag">Human approval</span><span class="tag">Private local plan</span></div><div class="heroart"><strong>YOUR STUDY WEEK</strong><div class="weekline"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><div>Plan · review · approve</div></div></div>''',unsafe_allow_html=True)
+cols=st.columns(4)
+for c,l,v,sub,tone in zip(cols,['Booked sessions','Study hours','Approved','Denied'],[len(ss.schedule),f'{sum(x["hours"] for x in ss.schedule):g}',ss.stats['approved'],ss.stats['denied']],['This weekly plan','Hours reserved','Decisions you allowed','Decisions you declined'],['blue','blue','green','amber']):c.markdown(f'<div class="metric {tone}"><div class="lbl">{esc(l)}</div><span class="val">{esc(v)}</span><div class="sub">{esc(sub)}</div></div>',unsafe_allow_html=True)
+st.caption(('Offline scripted demo' if brain=='Offline demo' else 'Gemini assist')+' · '+('Rolling synthetic deadlines' if data_mode=='demo' else 'Repository source dates')+' · No external calendar integration')
+chat,planner,data,how=st.tabs(['Assistant','Weekly planner','Source data','How it works'])
+with chat:
     if not ss.messages and ss.session is None:
-        st.markdown('<div class="welcome"><h3>Hi! What should we plan?</h3><p>Ask in plain English. '
-                    'Pick a starter below or type your own request.</p></div>', unsafe_allow_html=True)
-        cols = st.columns(len(EXAMPLES))
-        for col, (label, text) in zip(cols, EXAMPLES):
-            if col.button(label, width="stretch", key=f"start_{label}"):
-                ss.queued = text
-                st.rerun()
-    for m in ss.messages:
-        render_message(m)
-
-    sess = ss.session
-    if sess is not None:
-        with st.chat_message("assistant", avatar="🎓"):
-            st.markdown("**Working on it…**")
-            st.markdown(trace_html(sess.events), unsafe_allow_html=True)
-            if sess.pending:
-                approval_card(sess.pending)
-
-    typed = st.chat_input("e.g. Plan my week, or: Book 2 hours of Python on Friday",
-                          disabled=ss.session is not None)
-    if typed:
-        start_turn(typed.strip())
-        st.rerun()
-
-# --------------------------------------------------------------------------------------
-# Tab 2: weekly planner
-# --------------------------------------------------------------------------------------
-with tab_week:
-    st.markdown("#### Your week")
-    today_name = agent.normalize_day("today")
-    timetable = {r["day"]: r for r in agent._read_csv("timetable.csv")}
-    cols_html = []
-    topic_colors = {}
-    for name in [d.title() for d in agent.WEEKDAYS]:
-        busy = float(timetable.get(name, {}).get("busy_hours", 0))
-        note = timetable.get(name, {}).get("note", "")
-        sessions = [s for s in ss.schedule if s["day"] == name]
-        study = sum(s["hours"] for s in sessions)
-        free = max(0.0, agent.MAX_HOURS_PER_DAY - busy - study)
-        chips = ""
-        for s in sessions:
-            bg, fg = topic_colors.setdefault(s["topic"], PALETTE[len(topic_colors) % len(PALETTE)])
-            chips += f'<div class="sess" style="background:{bg};color:{fg}">{esc(s["topic"])}<small>{s["hours"]:g} h</small></div>'
-        if not chips:
-            chips = '<div class="empty">Nothing planned</div>'
-        cls = "day" + (" weekend" if name in ("Saturday", "Sunday") else "") + (" today" if name == today_name else "")
-        tag = "<small>TODAY</small>" if name == today_name else ""
-        cols_html.append(
-            f'<div class="{cls}"><div class="name">{name[:3]}{tag}</div>'
-            f'<div class="cls">{busy:g} h classes{" · " + esc(note) if note and note != "Free" else ""}</div>'
-            f'<div class="bar"><i class="b-cls" style="width:{busy / agent.MAX_HOURS_PER_DAY * 100}%"></i>'
-            f'<i class="b-study" style="width:{study / agent.MAX_HOURS_PER_DAY * 100}%"></i></div>'
-            f'{chips}<div class="free">{free:g} h free</div></div>')
-    st.markdown(f'<div class="week">{"".join(cols_html)}</div>', unsafe_allow_html=True)
-    st.write("")
-    st.caption("Grey = classes from your timetable · Purple = study sessions booked by the agent")
-
+        st.markdown('<div class="welcome"><h3>What do you need to study?</h3><p>Try a quick request or ask for your own plan. Review the exact action before approving it.</p></div>',unsafe_allow_html=True)
+        for i in range(0,len(EXAMPLES),2):
+            for col,(label,text) in zip(st.columns(2),EXAMPLES[i:i+2]):
+                if col.button(label,key=f'start_{label}',width='stretch'):ss.queued=text;st.rerun()
+    for msg in ss.messages:render_message(msg)
+    if ss.session is not None:
+        with st.chat_message('assistant',avatar='🎓'):
+            st.markdown('**Waiting for your decision**' if ss.session.pending else '**Planning…**');st.markdown(trace_html(ss.session.events),unsafe_allow_html=True)
+            if ss.session.pending:approval_card(ss.session.pending)
+    typed=st.chat_input('e.g. Book 2 hours of Python on Friday',disabled=ss.session is not None,max_chars=1000)
+    if typed:ss.reset_confirm=False;start_turn(typed);st.rerun()
+with planner:
+    st.subheader('Your weekly plan');st.caption('Entries are weekday-based, not date-specific events. Busy hours come from your selected source timetable.')
+    baseline={r['day']:r for r in agent._read_csv('timetable.csv',data_mode)};today=agent.normalize_day('today');parts=[]
+    for day in [d.title() for d in agent.WEEKDAYS]:
+        busy=agent._busy_hours(day,data_mode);booked=[s for s in ss.schedule if s['day']==day];study=sum(x['hours'] for x in booked);free=max(0,agent.MAX_HOURS_PER_DAY-busy-study)
+        meta=baseline.get(day,{}).get('note','Timetable unavailable');tag='<small>TODAY</small>' if day==today else ''
+        sess=''.join(f'<div class="session">{esc(s["topic"])}<small>{s["hours"]:g} h</small></div>' for s in booked) or '<div class="empty">Nothing planned</div>'
+        classes='day'+(' today' if day==today else '')+(' weekend' if day in ('Saturday','Sunday') else '')
+        parts.append(f'<div class="{classes}"><div class="name">{day[:3]}{tag}</div><div class="notes">{busy:g} h busy<br>{esc(meta)}</div><div class="bar"><i class="cls" style="width:{min(100,busy/8*100):.1f}%"></i><i class="study" style="width:{min(100,study/8*100):.1f}%"></i></div>{sess}<div class="free">{free:g} h free</div></div>')
+    st.markdown('<div class="week">'+''.join(parts)+'</div>',unsafe_allow_html=True);st.caption('Grey: timetable commitments · Blue: approved study sessions')
     if ss.schedule:
-        df = pd.DataFrame(ss.schedule).rename(columns={"day": "Day", "topic": "Topic", "hours": "Hours"})
-        st.write("")
-        st.download_button("⬇️ Download plan (CSV)", df.to_csv(index=False), "weekly_plan.csv", "text/csv")
-
-# --------------------------------------------------------------------------------------
-# Tab 3: data the agent reads
-# --------------------------------------------------------------------------------------
-with tab_data:
-    st.markdown("#### Data the agent reads")
-    st.caption("These CSV files live in the `data/` folder. Edit them and the agent uses your changes.")
-    dl = pd.DataFrame(agent._read_csv("deadlines.csv"))
-    dl["days left"] = [(date.fromisoformat(d) - date.today()).days for d in dl["due"]]
-    st.markdown("**Deadlines** (`deadlines.csv`)")
-    st.dataframe(dl, width="stretch", hide_index=True)
-    c1, c2 = st.columns(2)
-    with c1:
-        st.markdown("**Weekly timetable** (`timetable.csv`)")
-        st.dataframe(pd.DataFrame(agent._read_csv("timetable.csv")), width="stretch", hide_index=True)
-    with c2:
-        st.markdown("**Topic guide** (`topics.csv`)")
-        st.dataframe(pd.DataFrame(agent._read_csv("topics.csv")), width="stretch", hide_index=True)
-
-# --------------------------------------------------------------------------------------
-# Tab 4: how it works
-# --------------------------------------------------------------------------------------
-with tab_how:
-    st.markdown("#### The agent loop")
-    st.markdown("""
-<div class="flow">
-  <div class="node"><h4>🧠 1. Think</h4><p>Gemini reads the conversation and decides the next step as <code>Thought</code> + <code>Action</code> JSON.</p></div>
-  <div class="arrow">→</div>
-  <div class="node"><h4>🛠️ 2. Act</h4><p>My code parses the action. Read tools run at once. <b>Write tools wait for your approval.</b></p></div>
-  <div class="arrow">→</div>
-  <div class="node"><h4>👀 3. Observe</h4><p>The tool result goes back to the model, and the loop repeats until a final answer (max 12 steps).</p></div>
-</div>""", unsafe_allow_html=True)
-    tools = pd.DataFrame([
-        ("read_deadlines()", "Reads deadlines.csv", "Read", "Automatic"),
-        ("get_topic_info(topic)", "Looks up difficulty and hours in topics.csv", "Read", "Automatic"),
-        ("check_free_time(day)", "Timetable minus bookings", "Read", "Automatic"),
-        ("view_schedule()", "Lists booked sessions", "Read", "Automatic"),
-        ("schedule_session(topic, hours, day)", "Books a study session", "Write", "Needs your approval"),
-        ("cancel_session(topic)", "Deletes sessions", "Delete", "Needs your approval"),
-    ], columns=["Tool", "What it does", "Type", "Approval"])
-    st.dataframe(tools, width="stretch", hide_index=True)
-    st.markdown("""
-**Safety rules**
-- Every action that **changes or deletes** something pauses for your **Approve / Deny** click. Denied actions never run.
-- The loop has a **hard step limit** so it can never run forever.
-- Each visitor gets a **private schedule**, and the model cannot choose which schedule a tool touches.
-- The API key is read from Streamlit secrets or a `.env` file and is **never in the code**.
-""")
+        df=pd.DataFrame(ss.schedule).rename(columns={'day':'Day','topic':'Topic','hours':'Hours'});st.dataframe(df,hide_index=True,width='stretch')
+        safe=df.copy();safe['Topic']=safe['Topic'].map(lambda x:"'"+x if x[:1] in '=+-@' else x)
+        st.download_button('Download weekly plan (CSV)',safe.to_csv(index=False),'weekly_plan.csv','text/csv',width='stretch')
+    else:st.info('No sessions booked yet. Propose a session in Assistant and approve it to begin.')
+with data:
+    st.subheader('The selected source records')
+    if data_mode=='demo':st.markdown('<div class="datahint">Illustrative rolling sample deadlines relative to today, clearly separate from original CSV dates. Timetable and topic examples remain the checked-in source.</div>',unsafe_allow_html=True)
+    else:st.markdown('<div class="datahint">The original repository CSV dates are displayed exactly as recorded. Past entries are marked overdue and do not become upcoming deadlines automatically.</div>',unsafe_allow_html=True)
+    dl=pd.DataFrame(agent._read_csv('deadlines.csv',data_mode))
+    if not dl.empty and 'due' in dl:
+        dates=pd.to_datetime(dl['due'],errors='coerce');dl['Days left']=(dates-pd.Timestamp(date.today())).dt.days;dl['Status']=dl['Days left'].map(lambda v:'Unknown date' if pd.isna(v) else ('Overdue' if v<0 else 'Due today' if v==0 else 'Upcoming'))
+        st.dataframe(dl,hide_index=True,width='stretch')
+    else:st.warning('Deadline source is missing or empty.')
+    a,b=st.columns(2)
+    with a:st.markdown('**Timetable commitments**');st.dataframe(pd.DataFrame(agent._read_csv('timetable.csv',data_mode)),hide_index=True,width='stretch')
+    with b:st.markdown('**Topic information**');st.dataframe(pd.DataFrame(agent._read_csv('topics.csv',data_mode)),hide_index=True,width='stretch')
+with how:
+    st.subheader('A bounded planning loop')
+    st.markdown('<div class="flow"><div><strong>01 · Read</strong><p>Read CSV deadlines, topic information and free hours.</p></div><div><strong>02 · Propose</strong><p>Read-only tools run immediately; every write waits for the human.</p></div><div><strong>03 · Observe</strong><p>Application executes approved changes and returns the result. The loop stops after at most 12 steps.</p></div></div>',unsafe_allow_html=True)
+    st.dataframe(pd.DataFrame([('read_deadlines','Deadlines','Automatic read'),('get_topic_info','Topic guide','Automatic read'),('check_free_time','Daily capacity','Automatic read'),('view_schedule','Booked sessions','Automatic read'),('schedule_session','Add session','Approval required'),('cancel_session','Cancel matching sessions','Approval required')],columns=['Tool','Purpose','Approval policy']),hide_index=True,width='stretch')
+    st.markdown('**Safety & boundaries**\n\n- The weekly plan is isolated to your browser session and resets on restart.\n- Each booking or cancellation requires a separate explicit decision; invalid hours and unavailable days are rejected in application code.\n- Offline demo is scripted; live Gemini requires a key. No real external calendar is connected.\n- Review tool results instead of relying on model claims about what was completed.')
